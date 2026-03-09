@@ -1,0 +1,178 @@
+import os
+import csv
+import statistics
+import matplotlib.pyplot as plt
+from datetime import datetime
+from fpdf import FPDF
+
+
+class DataReader:
+    """
+    Reads and validates input data from a CSV file.
+    """
+    def __init__(self, filepath):
+        self.filepath = filepath
+        self.data = []
+
+    def read_csv(self):
+        """
+        Reads CSV and stores (name, score) tuples.
+        """
+        try:
+            with open(self.filepath, newline='') as csvfile:
+                reader = csv.DictReader(csvfile)
+                for row in reader:
+                    name = row['Name']
+                    try:
+                        score = float(row['Score'])
+                        self.data.append((name, score))
+                    except ValueError:
+                        print(f"Invalid score for {name}, skipping...")
+            return self.data
+        except FileNotFoundError:
+            raise Exception(f"File not found: {self.filepath}")
+
+
+class DataAnalyzer:
+    """
+    Performs statistical analysis on score data.
+    """
+    def __init__(self, data):
+        self.data = data
+        self.scores = [score for _, score in data]
+        self.analysis = {}
+
+    def compute_statistics(self):
+        """
+        Calculates various statistics.
+        """
+        scores = self.scores
+        self.analysis = {
+            "Total Students": len(scores),
+            "Mean": statistics.mean(scores),
+            "Median": statistics.median(scores),
+            "Mode": statistics.mode(scores) if len(set(scores)) < len(scores) else "No unique mode",
+            "Standard Deviation": statistics.stdev(scores) if len(scores) > 1 else 0.0,
+            "Max": max(scores),
+            "Min": min(scores),
+            "Range": max(scores) - min(scores),
+            "Q1 (25%)": statistics.quantiles(scores, n=4)[0],
+            "Q3 (75%)": statistics.quantiles(scores, n=4)[2]
+        }
+        return self.analysis
+
+
+class GraphGenerator:
+    """
+    Creates and saves a bar chart image from the data.
+    """
+    def __init__(self, data, output_dir):
+        self.data = data
+        self.output_dir = output_dir
+
+    def create_bar_chart(self):
+        names = [name for name, _ in self.data]
+        scores = [score for _, score in self.data]
+
+        plt.figure(figsize=(10, 6))
+        plt.bar(names, scores, color='skyblue')
+        plt.xlabel("Students")
+        plt.ylabel("Scores")
+        plt.title("Student Scores")
+        plt.xticks(rotation=45)
+        plt.tight_layout()
+
+        chart_path = os.path.join(self.output_dir, "chart.png")
+        plt.savefig(chart_path)
+        plt.close()
+        return chart_path
+
+
+class PDFReport(FPDF):
+    """
+    Builds the PDF report using FPDF.
+    """
+    def __init__(self, title):
+        super().__init__()
+        self.title = title
+
+    def header(self):
+        self.set_font("Arial", "B", 16)
+        self.cell(0, 10, self.title, ln=True, align="C")
+        self.ln(5)
+
+    def footer(self):
+        self.set_y(-15)
+        self.set_font("Arial", "I", 10)
+        self.cell(0, 10, f"Page {self.page_no()}", align="C")
+
+    def add_table(self, data):
+        self.set_font("Arial", "B", 12)
+        self.cell(90, 10, "Name", 1, 0, "C")
+        self.cell(50, 10, "Score", 1, 1, "C")
+        self.set_font("Arial", "", 12)
+        for name, score in data:
+            self.cell(90, 10, name, 1, 0)
+            self.cell(50, 10, f"{score:.2f}", 1, 1)
+
+    def add_analysis(self, stats):
+        self.ln(5)
+        self.set_font("Arial", "B", 12)
+        self.cell(0, 10, "Statistical Summary", ln=True)
+        self.set_font("Arial", "", 12)
+        for key, value in stats.items():
+            self.cell(0, 10, f"{key}: {value}", ln=True)
+
+    def add_chart(self, image_path):
+        self.ln(5)
+        self.set_font("Arial", "B", 12)
+        self.cell(0, 10, "Score Distribution Chart", ln=True)
+        self.image(image_path, w=180)
+        self.ln(5)
+
+    def add_footer(self):
+        self.set_font("Arial", "I", 10)
+        timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        self.cell(0, 10, f"Report generated on: {timestamp}", ln=True)
+
+
+class ReportGenerator:
+    """
+    Coordinates data reading, analysis, chart creation, and PDF generation.
+    """
+    def __init__(self, data_file):
+        self.data_file = data_file
+        self.output_dir = "reports"
+        os.makedirs(self.output_dir, exist_ok=True)
+
+    def generate(self):
+        reader = DataReader(self.data_file)
+        data = reader.read_csv()
+
+        if not data:
+            print("No valid data found.")
+            return
+
+        analyzer = DataAnalyzer(data)
+        stats = analyzer.compute_statistics()
+
+        chart_creator = GraphGenerator(data, self.output_dir)
+        chart_path = chart_creator.create_bar_chart()
+
+        title = "Automated Student Score Report"
+        report = PDFReport(title)
+        report.add_page()
+        report.add_table(data)
+        report.add_analysis(stats)
+        report.add_chart(chart_path)
+        report.add_footer()
+
+        filename = f"student_report_{datetime.now().strftime('%Y%m%d_%H%M%S')}.pdf"
+        filepath = os.path.join(self.output_dir, filename)
+        report.output(filepath)
+        print(f"Report generated successfully: {filepath}")
+
+if __name__ == "__main__":
+    file_path = "data.csv"
+    generator = ReportGenerator(file_path)
+    generator.generate()
